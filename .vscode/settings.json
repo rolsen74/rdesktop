@@ -1,0 +1,53 @@
+{
+	"editor.renderControlCharacters": true,
+	"editor.quickSuggestionsDelay": 500,
+	"editor.detectIndentation": true,
+	"editor.renderWhitespace": "all",
+	"editor.colorDecorators": false,
+	"editor.insertSpaces": false,
+	"editor.hover.delay": 1000,
+	"editor.indentSize": "tabSize",
+	"editor.tabSize": 4,
+	"files.eol": "\n",
+	"[c]": {
+		"editor.detectIndentation": false,
+		"editor.insertSpaces": false,
+		"editor.tabSize": 4,
+		"files.eol": "\n"
+	},
+	"[cpp]": {
+		"editor.detectIndentation": false,
+		"editor.insertSpaces": false,
+		"editor.tabSize": 4,
+		"files.eol": "\n"
+	},
+	"[makefile]": {
+		"editor.detectIndentation": false,
+		"editor.insertSpaces": false,
+		"editor.tabSize": 4,
+		"files.eol": "\n"
+	},
+	"[plaintext]": {
+		"editor.suggestOnTriggerCharacters": false,
+		"editor.detectIndentation": false,
+		"editor.insertSpaces": false,
+		"editor.tabSize": 8,
+		"files.eol": "\n"
+	},
+	"files.associations": {
+		"*.vma": "plaintext",
+		"*.vmi": "plaintext",
+		"*.asm": "plaintext",
+		"*.cpp": "cpp",
+		"*.s": "plaintext",
+		"*.i": "plaintext",
+		"*.c": "c",
+		"*.h": "c"
+	},
+	"editor.quickSuggestions": {
+		"comments": false,
+		"strings": false,
+		"other": false
+	},
+	"editor.inlineSuggest.enabled": false
+}

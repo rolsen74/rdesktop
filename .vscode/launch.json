@@ -1,0 +1,61 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Debug Testbed",
+			"type": "cppdbg",
+			"request": "launch",
+			"program": "${workspaceFolder}/bin/VMAsm",
+			"args": [
+				"-i",
+				"/home/vm/git/rvm_VMRun/testbed/Source.vma",
+				"-o",
+				"/home/vm/git/rvm_VMRun/testbed/Source.bin",
+				"--bin"
+			],
+			"stopAtEntry": false,
+			"cwd": "/home/vm/git/rvm_VMRun/testbed/",
+			"environment": [],
+			"externalConsole": false,
+			"MIMode": "gdb",
+			"setupCommands": [
+				{
+					"description": "Enable pretty-printing",
+					"text": "-enable-pretty-printing",
+					"ignoreFailures": true
+				}
+			],
+			"preLaunchTask": "build"
+		},
+		{
+			"name": "Debug SnakeOS",
+			"type": "cppdbg",
+			"request": "launch",
+			"program": "${workspaceFolder}/bin/VMAsm",
+			"args": [
+				"-v0",
+				"-I",
+				"/home/vm/git/rvm_SnakeOS/includes_i",
+				"-i",
+				"/home/vm/git/rvm_SnakeOS/bootloader/Source.vma",
+				"-o",
+				"/home/vm/git/rvm_SnakeOS/bin/Bootloader.exe",
+				"--bin",
+				"--optimize"
+			],
+			"stopAtEntry": false,
+			"cwd": "/home/vm/git/rvm_SnakeOS/",
+			"environment": [],
+			"externalConsole": false,
+			"MIMode": "gdb",
+			"setupCommands": [
+				{
+					"description": "Enable pretty-printing",
+					"text": "-enable-pretty-printing",
+					"ignoreFailures": true
+				}
+			],
+			"preLaunchTask": "build"
+		}
+	]
+}
