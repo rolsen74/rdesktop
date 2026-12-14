@@ -183,7 +183,7 @@ xstrdup ( const char * s )
 
 	if ( ! mem )
 	{
-		perror ( "strdup" );
+		rd_perror ( "strdup" );
 
 		exit ( 1 );
 	}
@@ -579,7 +579,7 @@ save_licence ( U8 * data, int length )
 
 	if ( ( mkdir ( path, 0700 ) == -1 ) && ( errno != EEXIST ) )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		xfree ( path );
 
@@ -599,7 +599,7 @@ save_licence ( U8 * data, int length )
 
 	if ( fd == -1 )
 	{
-		perror ( tmppath );
+		rd_perror ( tmppath );
 
 		xfree ( tmppath );
 
@@ -610,13 +610,13 @@ save_licence ( U8 * data, int length )
 
 	if ( write ( fd, data, length ) != length )
 	{
-		perror ( tmppath );
+		rd_perror ( tmppath );
 
 		unlink ( tmppath );
 	}
 	else if ( rename ( tmppath, path ) == -1 )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		unlink ( tmppath );
 	}

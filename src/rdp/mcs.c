@@ -513,6 +513,10 @@ mcs_recv ( U16 * channel, U8 * rdpver )
 		{
 			error ( "expected data, got %d\n", opcode );
 		}
+		else
+		{
+			rd_trace ( "Server sent an MCS disconnect." );
+		}
 
 		return ( NULL );
 	}
@@ -537,19 +541,16 @@ mcs_recv ( U16 * channel, U8 * rdpver )
 
 /* Establish a connection up to the MCS layer */
 RD_BOOL
-mcs_connect ( char * server, STREAM mcs_data, char * username )
+mcs_connect ( STREAM mcs_data )
 {
 	unsigned int i;
-
-	if ( ! iso_connect ( server, username ) )
-	{
-		return ( False );
-	}
 
 	mcs_send_connect_initial ( mcs_data );
 
 	if ( ! mcs_recv_connect_response () )
 	{
+		rd_trace ( "MCS Connect Response failed." );
+
 		goto error;
 	}
 
@@ -559,6 +560,8 @@ mcs_connect ( char * server, STREAM mcs_data, char * username )
 
 	if ( ! mcs_recv_aucf ( &g_mcs_userid ) )
 	{
+		rd_trace ( "MCS Attach User failed." );
+
 		goto error;
 	}
 
@@ -566,6 +569,8 @@ mcs_connect ( char * server, STREAM mcs_data, char * username )
 
 	if ( ! mcs_recv_cjcf () )
 	{
+		rd_trace ( "MCS user channel join failed." );
+
 		goto error;
 	}
 
@@ -573,6 +578,8 @@ mcs_connect ( char * server, STREAM mcs_data, char * username )
 
 	if ( ! mcs_recv_cjcf () )
 	{
+		rd_trace ( "MCS global channel join failed." );
+
 		goto error;
 	}
 
@@ -582,6 +589,8 @@ mcs_connect ( char * server, STREAM mcs_data, char * username )
 
 		if ( ! mcs_recv_cjcf () )
 		{
+			rd_trace ( "MCS virtual channel %u join failed.", (unsigned int)g_channels[i].mcs_id );
+
 			goto error;
 		}
 	}

@@ -50,6 +50,7 @@ extern char	   g_codepage[16];
 extern RD_BOOL g_bitmap_compression;
 extern RD_BOOL g_orders;
 extern RD_BOOL g_encryption;
+extern U32 g_rdp_security;
 extern RD_BOOL g_desktop_save;
 extern RD_BOOL g_polygon_ellipse_orders;
 extern RD_BOOL g_use_rdp5;
@@ -64,6 +65,7 @@ extern RD_BOOL g_numlock_sync;
 
 U8 * g_next_packet;
 U32	 g_rdp_shareid;
+static RD_BOOL g_input_ready;
 
 extern RDPCOMP g_mppc_dict;
 
@@ -131,6 +133,8 @@ rdp_recv ( U8 * type )
 
 	if ( rdp_s->end - rdp_s->p < 2 )
 	{
+		rd_trace ( "Truncated RDP packet header." );
+
 		return ( NULL );
 	}
 
@@ -140,6 +144,8 @@ rdp_recv ( U8 * type )
 	{
 		if ( rdp_s->end - g_next_packet < 8 )
 		{
+			rd_trace ( "Truncated RDP keepalive." );
+
 			return ( NULL );
 		}
 
@@ -151,6 +157,8 @@ rdp_recv ( U8 * type )
 
 	if ( ( length < 6 ) || ( length > rdp_s->end - g_next_packet ) )
 	{
+		rd_trace ( "Invalid RDP packet length %u.", (unsigned int)length );
+
 		return ( NULL );
 	}
 
@@ -689,6 +697,11 @@ rdp_send_input ( U32 time, U16 message_type, U16 device_flags, U16 param1, U16 p
 {
 	STREAM s;
 
+	if ( ( g_rdp_security ) && ( ! g_input_ready ) )
+	{
+		return;
+	}
+
 	s = rdp_init_data ( 16 );
 
 	out_uint16_le ( s, 1 ); /* number of events */
@@ -893,13 +906,13 @@ rdp_out_bitmap_caps ( STREAM s )
 
 	out_uint16_le ( s, 1 ); /* Receive 8 BPP */
 
-	out_uint16_le ( s, 800 ); /* Desktop width */
+	out_uint16_le ( s, g_width ); /* Desktop width */
 
-	out_uint16_le ( s, 600 ); /* Desktop height */
+	out_uint16_le ( s, g_height ); /* Desktop height */
 
 	out_uint16 ( s, 0 ); /* Pad */
 
-	out_uint16 ( s, 1 ); /* Allow resize */
+	out_uint16_le ( s, 0 ); /* The Amiga frontend cannot resize a session. */
 
 	out_uint16_le ( s, g_bitmap_compression ? 1 : 0 ); /* Support compression */
 
@@ -1150,11 +1163,19 @@ rdp_send_confirm_active ( void )
 	STREAM s;
 	U32	   sec_flags;
 	U16	   caplen;
+	U16	   num_caps;
 
 	sec_flags = g_encryption ? ( RDP5_FLAG | SEC_ENCRYPT ) : RDP5_FLAG;
 	caplen	  = RDP_CAPLEN_GENERAL + RDP_CAPLEN_BITMAP + RDP_CAPLEN_ORDER + RDP_CAPLEN_BMPCACHE + RDP_CAPLEN_COLCACHE
 				+ RDP_CAPLEN_ACTIVATE + RDP_CAPLEN_CONTROL + RDP_CAPLEN_POINTER + RDP_CAPLEN_SHARE + 0x58 + 0x08 + 0x08
-				+ 0x34 /* unknown caps */ + 4 /* w2k fix, why? */;
+				+ 0x34 + 4; /* Include the capability count and padding. */
+	num_caps = 13;
+
+	if ( g_rdp_security )
+	{
+		caplen += RDP_CAPLEN_VIRTUALCHANNEL;
+		num_caps++;
+	}
 
 	s = sec_init ( sec_flags, 6 + 14 + caplen + sizeof ( RDP_SOURCE ) );
 
@@ -1174,7 +1195,7 @@ rdp_send_confirm_active ( void )
 
 	out_uint8p ( s, RDP_SOURCE, sizeof ( RDP_SOURCE ) );
 
-	out_uint16_le ( s, 0xd ); /* num_caps */
+	out_uint16_le ( s, num_caps );
 
 	out_uint8s ( s, 2 ); /* pad */
 
@@ -1203,6 +1224,15 @@ rdp_send_confirm_active ( void )
 	rdp_out_unknown_caps ( s, 0x0e, 0x08, caps_0x0e );
 
 	rdp_out_unknown_caps ( s, 0x10, 0x34, caps_0x10 ); /* glyph cache? */
+
+	if ( g_rdp_security )
+	{
+		out_uint16_le ( s, RDP_CAPSET_VIRTUALCHANNEL );
+
+		out_uint16_le ( s, RDP_CAPLEN_VIRTUALCHANNEL );
+
+		out_uint32_le ( s, 0 ); /* No compression. */
+	}
 
 	s_mark_end ( s );
 
@@ -1340,13 +1370,82 @@ rdp_process_server_caps ( STREAM s, U16 length )
 
 // --
 
+/* During activation, virtual channel traffic can arrive between server replies. */
+static RD_BOOL
+rdp_recv_activation ( U8 expected, U16 control_action, U32 * ext_disc_reason )
+{
+	struct stream data;
+
+	STREAM s;
+	U8 type;
+	U8 data_type;
+
+	while ( ( s = rdp_recv ( &type ) ) )
+	{
+		if ( ! g_rdp_security )
+		{
+			return ( True );
+		}
+
+		if ( type == 0 )
+		{
+			continue;
+		}
+
+		if ( ( type != RDP_PDU_DATA ) || ( g_next_packet - s->p < 12 ) )
+		{
+			rd_trace ( "Unexpected RDP packet type %u during activation.", (unsigned int)type );
+
+			return ( False );
+		}
+
+		data_type = s->p[8];
+
+		if ( data_type == expected )
+		{
+			if ( ( control_action ) && ( ( g_next_packet - s->p < 20 ) || ( s->p[12] != control_action ) || ( s->p[13] ) ) )
+			{
+				rd_trace ( "Expected server Control action %u during activation.", (unsigned int)control_action );
+
+				return ( False );
+			}
+
+			return ( True );
+		}
+
+		if ( data_type == RDP_DATA_PDU_DISCONNECT )
+		{
+			data = *s;
+			data.end = g_next_packet;
+			data.p += 12;
+
+			process_disconnect_pdu ( &data, ext_disc_reason );
+
+			if ( *ext_disc_reason )
+			{
+				return ( False );
+			}
+		}
+		else
+		{
+			rd_trace ( "Received RDP data type %u while waiting for activation type %u.",
+				(unsigned int)data_type, (unsigned int)expected );
+		}
+	}
+
+	return ( False );
+}
+
+// --
+
 /* Respond to a demand active PDU */
 static RD_BOOL
-process_demand_active ( STREAM s )
+process_demand_active ( STREAM s, U32 * ext_disc_reason )
 {
-	U8	type;
 	U16 len_src_descriptor;
 	U16 len_combined_caps;
+
+	g_input_ready = False;
 
 	if ( g_next_packet - s->p < 8 )
 	{
@@ -1373,18 +1472,32 @@ process_demand_active ( STREAM s )
 		return ( False );
 	}
 
+	rd_trace ( "Sending Confirm Active for %dx%dx%d.", g_width, g_height, g_server_depth );
+
 	rdp_send_confirm_active ();
+
+	rd_trace ( "Sending client Synchronize." );
 
 	rdp_send_synchronise ();
 
+	rd_trace ( "Sending Control Cooperate." );
+
 	rdp_send_control ( RDP_CTL_COOPERATE );
 
+	rd_trace ( "Sending Control Request." );
+
 	rdp_send_control ( RDP_CTL_REQUEST_CONTROL );
-	/* Synchronize, Cooperate, and Grant Control. */
-	if ( ( ! rdp_recv ( &type ) ) || ( ! rdp_recv ( &type ) ) || ( ! rdp_recv ( &type ) ) )
+
+	if ( ( ! rdp_recv_activation ( RDP_DATA_PDU_SYNCHRONISE, 0, ext_disc_reason ) )
+		|| ( ! rdp_recv_activation ( RDP_DATA_PDU_CONTROL, RDP_CTL_COOPERATE, ext_disc_reason ) )
+		|| ( ! rdp_recv_activation ( RDP_DATA_PDU_CONTROL, RDP_CTL_GRANT_CONTROL, ext_disc_reason ) ) )
 	{
 		return ( False );
 	}
+
+	g_input_ready = True;
+
+	rd_trace ( "Server granted control. Sending input synchronization and Font List." );
 
 	rdp_send_input ( 0, RDP_INPUT_SYNCHRONIZE, 0, g_numlock_sync ? ui_get_numlock_state ( read_keyboard_state () ) : 0, 0 );
 
@@ -1401,7 +1514,7 @@ process_demand_active ( STREAM s )
 		rdp_send_fonts ( 2 );
 	}
 
-	if ( ! rdp_recv ( &type ) ) /* RDP_PDU_UNKNOWN 0x28 (Fonts?) */
+	if ( ! rdp_recv_activation ( RDP_DATA_PDU_FONTMAP, 0, ext_disc_reason ) )
 	{
 		return ( False );
 	}
@@ -1745,9 +1858,16 @@ process_update_pdu ( STREAM s )
 void
 process_disconnect_pdu ( STREAM s, U32 * ext_disc_reason )
 {
+	if ( s->end - s->p < 4 )
+	{
+		rd_trace ( "Truncated server Error Info PDU." );
+
+		return;
+	}
+
 	in_uint32_le ( s, *ext_disc_reason );
 
-	DEBUG ( ( "Received disconnect PDU\n" ) );
+	rd_trace ( "Server Error Info 0x%08lx.", (unsigned long)*ext_disc_reason );
 }
 
 // --
@@ -1972,16 +2092,24 @@ rdp_loop ( RD_BOOL * deactivated, U32 * ext_disc_reason )
 		switch ( type )
 		{
 			case RDP_PDU_DEMAND_ACTIVE:
-				if ( ! process_demand_active ( s ) )
+				rd_trace ( "Server requested session activation." );
+
+				if ( ! process_demand_active ( s, ext_disc_reason ) )
 				{
+					rd_trace ( "Session activation failed." );
+
 					return ( False );
 				}
 
 				*deactivated = False;
+
+				rd_trace ( "Session activated." );
+
 				break;
 			case RDP_PDU_DEACTIVATE:
-				DEBUG ( ( "RDP_PDU_DEACTIVATE\n" ) );
+				rd_trace ( "Server deactivated the session." );
 
+				g_input_ready = False;
 				*deactivated = True;
 				break;
 			case RDP_PDU_REDIRECT:
@@ -2015,12 +2143,21 @@ rdp_loop ( RD_BOOL * deactivated, U32 * ext_disc_reason )
 RD_BOOL
 rdp_connect ( char * server, U32 flags, char * domain, char * password, char * command, char * directory )
 {
-	if ( ! sec_connect ( server, g_username ) )
+	if ( ! sec_connect ( server, g_username, domain, password ) )
 	{
 		return ( False );
 	}
 
-	rdp_send_logon_info ( flags, domain, g_username, password, command, directory );
+	rd_trace ( "MCS connected. Sending RDP Client Info." );
+
+	if ( g_rdp_security )
+	{
+		rdp_send_logon_info(flags & ~RDP_LOGON_AUTO, "", "", "", command, directory);
+	}
+	else
+	{
+		rdp_send_logon_info ( flags, domain, g_username, password, command, directory );
+	}
 
 	return ( True );
 }
@@ -2049,6 +2186,7 @@ rdp_reset_state ( void )
 {
 	g_next_packet = NULL; /* reset the packet information */
 	g_rdp_shareid = 0;
+	g_input_ready = False;
 
 	sec_reset_state ();
 }

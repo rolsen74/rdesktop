@@ -39,6 +39,10 @@
 #include <errno.h>		 /* errno */
 
 #include "rdesktop.h"
+#include "ssl.h"
+#include <openssl/err.h>
+
+#include <strings.h>
 
 #include <proto/bsdsocket.h>
 #define TCP_CLOSE( _sck ) CloseSocket ( _sck )
@@ -55,7 +59,9 @@
 #define STREAM_COUNT 1
 #endif
 
-static int			 g_sock;
+static int			 g_sock = -1;
+static SSL_CTX *g_tls_context;
+static SSL *g_tls;
 static struct stream g_in;
 static struct stream g_out[STREAM_COUNT];
 int					 g_tcp_port_rdp = TCP_PORT_RDP;
@@ -122,6 +128,215 @@ tcp_init ( U32 maxlen )
 
 // --
 
+/* Exact SHA-256 pin for private or self-signed RDP certificates. */
+static RD_BOOL
+tcp_tls_pin( SSL *tls, const char *fingerprint )
+{
+	static const char hex[] = "0123456789abcdef";
+	X509 *cert;
+	char presented[65];
+	U8 hash[32];
+	unsigned int length;
+	size_t i;
+	RD_BOOL ok;
+
+	cert = SSL_get1_peer_certificate ( tls );
+
+	if ( ! cert )
+	{
+		error ( "The server did not present an RDP TLS certificate.\n" );
+
+		return ( False );
+	}
+
+	ok = X509_digest ( cert, EVP_sha256 (), hash, &length );
+
+	X509_free ( cert );
+
+	if ( ( ! ok ) || ( length != sizeof ( hash ) ) )
+	{
+		error ( "Could not compute the RDP certificate's SHA-256 fingerprint.\n" );
+
+		return ( False );
+	}
+
+	for ( i = 0; i < sizeof ( hash ); ++i )
+	{
+		presented[2 * i] = hex[hash[i] >> 4];
+		presented[2 * i + 1] = hex[hash[i] & 15];
+	}
+
+	presented[sizeof ( presented ) - 1] = '\0';
+
+	if ( strcasecmp ( fingerprint, presented ) )
+	{
+		error ( "RDP certificate mismatch (CERTSHA256).\nConfigured: %s\nServer: %s\nVerify the fingerprint on the Windows PC.\n",
+			fingerprint, presented );
+
+		return ( False );
+	}
+
+	return ( True );
+}
+
+// --
+
+SSL *
+tcp_start_tls( char *server, const char *fingerprint )
+{
+	struct timeval timeout;
+
+	X509_VERIFY_PARAM *verify;
+	RD_BOOL ip_address;
+
+	timeout.tv_sec = 15;
+	timeout.tv_usec = 0;
+
+	if ( ( setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0 ) ||
+	     ( setsockopt(g_sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ) )
+	{
+		error("Could not set TLS socket timeouts.\n");
+
+		return ( NULL );
+	}
+
+	g_tls_context = SSL_CTX_new(TLS_client_method());
+
+	if ( ( ! g_tls_context ) || ( ! SSL_CTX_set_min_proto_version(g_tls_context, TLS1_2_VERSION) ) )
+	{
+		error("Could not initialize the RDP TLS context.\n");
+
+		return ( NULL );
+	}
+
+	if ( ! fingerprint )
+	{
+		if ( ! SSL_CTX_set_default_verify_paths(g_tls_context) )
+		{
+			error("Could not load the AmiSSL trusted certificate store.\n");
+
+			return ( NULL );
+		}
+
+		SSL_CTX_set_verify(g_tls_context, SSL_VERIFY_PEER, NULL);
+	}
+
+	g_tls = SSL_new(g_tls_context);
+
+	if ( ( ! g_tls ) || ( ! SSL_set_fd(g_tls, g_sock) ) )
+	{
+		error("Could not attach the RDP connection to AmiSSL.\n");
+
+		return ( NULL );
+	}
+
+	ip_address = ( inet_addr(server) != INADDR_NONE ) || ( strchr(server, ':') != NULL );
+
+	if ( ( ! ip_address ) && ( ! SSL_set_tlsext_host_name(g_tls, server) ) )
+	{
+		error("Could not set the RDP TLS server name.\n");
+
+		return ( NULL );
+	}
+
+	if ( ! fingerprint )
+	{
+		verify = SSL_get0_param(g_tls);
+
+		if ( ! (ip_address ? X509_VERIFY_PARAM_set1_ip_asc(verify, server) :
+			X509_VERIFY_PARAM_set1_host(verify, server, 0)) )
+		{
+			error("Could not configure RDP TLS server identity verification.\n");
+
+			return ( NULL );
+		}
+	}
+
+	if ( SSL_connect(g_tls) != 1 )
+	{
+		if ( SSL_get_verify_result(g_tls) != X509_V_OK )
+		{
+			error("The RDP TLS certificate could not be verified. Use CERTSHA256 with a verified certificate fingerprint.\n");
+		}
+		else
+		{
+			error("Could not establish RDP TLS.\n");
+		}
+
+		return ( NULL );
+	}
+
+	if ( ( fingerprint ) && ( ! tcp_tls_pin ( g_tls, fingerprint ) ) )
+	{
+		return ( NULL );
+	}
+
+	return ( g_tls );
+}
+
+// --
+
+RD_BOOL
+tcp_tls_read( U8 *data, size_t length )
+{
+	size_t received;
+
+	while( length )
+	{
+		if ( SSL_read_ex(g_tls, data, length, &received) != 1 )
+		{
+			return ( False );
+		}
+
+		data += received;
+		length -= received;
+	}
+
+	return ( True );
+}
+
+// --
+
+static void
+tcp_trace_tls_error ( const char * operation, int result, int sys_error )
+{
+	int ssl_error;
+	const char * reason;
+
+	ssl_error = SSL_get_error ( g_tls, result );
+
+	reason = ERR_reason_error_string ( ERR_peek_error () );
+
+	rd_trace ( "TLS %s failed (SSL error %d, socket error %d%s%s).", operation, ssl_error, sys_error,
+		reason ? ", " : "", reason ? reason : "" );
+}
+
+// --
+
+RD_BOOL
+tcp_tls_write( const U8 *data, size_t length )
+{
+	size_t sent;
+	int result;
+
+	ERR_clear_error ();
+
+	errno = 0;
+
+	result = SSL_write_ex ( g_tls, data, length, &sent );
+
+	if ( result != 1 )
+	{
+		tcp_trace_tls_error ( "write", result, errno );
+
+		return ( False );
+	}
+
+	return ( sent == length );
+}
+
+// --
+
 /* Send TCP transport data packet */
 void
 tcp_send ( STREAM s )
@@ -132,6 +347,16 @@ tcp_send ( STREAM s )
 
 	length = s->end - s->data;
 	total  = 0;
+
+	if ( g_tls )
+	{
+		if ( ! tcp_tls_write(s->data, length) )
+		{
+			error("RDP TLS write failed.\n");
+		}
+
+		return;
+	}
 
 #ifdef WITH_SCARD
 	scard_lock ( SCARD_LOCK_TCP );
@@ -173,6 +398,8 @@ tcp_recv ( STREAM s, U32 length )
 	U32 end_offset;
 	U32 p_offset;
 	int rcvd;
+	int socket_error;
+	const char * reason;
 
 	rcvd = 0;
 
@@ -209,30 +436,61 @@ tcp_recv ( STREAM s, U32 length )
 
 	while ( length > 0 )
 	{
-		if ( ! ui_select ( g_sock ) )
+		if ( ( ( ! g_tls ) || ( ! SSL_pending(g_tls) ) ) && ( ! ui_select ( g_sock ) ) )
 		/* User quit */
 		{
 			return ( NULL );
 		}
 
-		rcvd = recv ( g_sock, s->end, length, 0 );
+		if ( g_tls )
+		{
+			ERR_clear_error ();
+
+			errno = 0;
+
+			rcvd = SSL_read ( g_tls, s->end, length );
+
+			if ( rcvd <= 0 )
+			{
+				tcp_trace_tls_error ( "read", rcvd, errno );
+
+				error("RDP TLS connection closed or read failed.\n");
+
+				return ( NULL );
+			}
+		}
+		else
+		{
+			rcvd = recv ( g_sock, s->end, length, 0 );
+		}
 
 		if ( rcvd < 0 )
 		{
-			if ( ( rcvd == -1 ) && ( TCP_BLOCKS ) )
+			socket_error = Errno ();
+
+			if ( socket_error == EWOULDBLOCK )
 			{
 				rcvd = 0;
 			}
 			else
 			{
-				error ( "recv: %s\n", TCP_STRERROR );
+				reason = strerror ( socket_error );
+
+				if ( ( reason ) && ( *reason ) )
+				{
+					error ( "TCP receive failed (socket error %d: %s).\n", socket_error, reason );
+				}
+				else
+				{
+					error ( "TCP receive failed (socket error %d).\n", socket_error );
+				}
 
 				return ( NULL );
 			}
 		}
 		else if ( rcvd == 0 )
 		{
-			error ( "Connection closed\n" );
+			error ( "The server closed the TCP connection.\n" );
 
 			return ( NULL );
 		}
@@ -382,7 +640,19 @@ tcp_connect ( char * server )
 void
 tcp_disconnect ( void )
 {
-	TCP_CLOSE ( g_sock );
+	SSL_free(g_tls);
+
+	SSL_CTX_free(g_tls_context);
+
+	g_tls = NULL;
+	g_tls_context = NULL;
+
+	if ( g_sock >= 0 )
+	{
+		TCP_CLOSE ( g_sock );
+
+		g_sock = -1;
+	}
 }
 
 // --

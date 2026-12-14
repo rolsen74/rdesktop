@@ -65,6 +65,7 @@
 #endif
 
 #include <ctype.h>		/* isalpha */
+#include <errno.h>
 #include <stdarg.h>		/* va_list va_start va_end */
 #include <unistd.h>		/* read close getuid getgid getpid getppid gethostname */
 #include <pwd.h>		/* getpwuid */
@@ -91,6 +92,8 @@ extern int	   g_win_button_size;
 extern RD_BOOL g_bitmap_compression;
 extern RD_BOOL g_sendmotion;
 extern RD_BOOL g_encryption;
+extern RD_BOOL g_nla;
+extern const char *g_certsha256;
 extern RD_BOOL g_packet_encryption;
 extern RD_BOOL g_desktop_save;
 extern RD_BOOL g_polygon_ellipse_orders;
@@ -150,14 +153,14 @@ static const char template[] = "SERVER/A,USER/K,DOMAIN/K,PASSWORD/K,CLIENT/K,CON
 							   "W=WIDTH/K/N,H=HEIGHT/K/N,D=DEPTH/K/N,PUBSCREEN/K,TITLE/K,"
 							   "FS=FULLSCREEN/S,SCREENMODE/K/N,AUDIO/K/N,REMOTEAUDIO/S,"
 							   "NOMOUSE/S,EXP=EXPERIENCE/K,RDP4/S,KEYMAP/K/N,RDPC=RDPCOMPRESSION/S,"
-							   "PC=PERSISTENTCACHE/S,SM=SLOWMOUSE/S";
+							   "PC=PERSISTENTCACHE/S,SM=SLOWMOUSE/S,NLA/S,CERTSHA256/K";
 
 static const char wbtemplate[] = "SERVER/A/K,USER/K,DOMAIN/K,PASSWORD/K,CLIENT/K,CONSOLE/S,FRENCH/S,"
 								 "NOENC=NOENCRYPTION/S,SHELL/K,DIR=DIRECTORY/K,LEFT/K/N,TOP/K/N,"
 								 "W=WIDTH/K/N,H=HEIGHT/K/N,D=DEPTH/K/N,PUBSCREEN/K,TITLE/K,"
 								 "FS=FULLSCREEN/S,SCREENMODE/K/N,AUDIO/K/N,REMOTEAUDIO/S,"
 								 "NOMOUSE/S,EXP=EXPERIENCE/K,RDP4/S,KEYMAP/K/N,RDPC=RDPCOMPRESSION/S,"
-								 "PC=PERSISTENTCACHE/S,SM=SLOWMOUSE/S,IGNORE/F";
+								 "PC=PERSISTENTCACHE/S,SM=SLOWMOUSE/S,NLA/S,CERTSHA256/K,IGNORE/F";
 
 static LONG def_size  = 0;
 static LONG def_depth = 0;
@@ -192,9 +195,15 @@ static struct
 	ULONG	a_rdp_compression;
 	ULONG	a_persist_cache;
 	ULONG	a_slowmouse;
-	STRPTR	a_ignore;
-} a_args = { NULL, NULL, NULL,	NULL, NULL, FALSE, FALSE, FALSE, NULL,	NULL, NULL,	 NULL,	&def_size, &def_size, &def_depth,
-			 NULL, NULL, FALSE, NULL, NULL, FALSE, FALSE, "56K", FALSE, NULL, FALSE, FALSE, FALSE,	   NULL };
+	ULONG a_nla;
+	STRPTR a_certsha256;
+	STRPTR a_ignore;
+} a_args = {
+	.a_width = &def_size,
+	.a_height = &def_size,
+	.a_depth = &def_depth,
+	.a_experience = "56K"
+};
 
 static struct WBStartup * wb_msg = NULL;
 int						  a_slowmouse;
@@ -388,6 +397,97 @@ cleanup ( void )
 
 // --
 
+/* A tool type is a single value even when it contains ReadArgs separators. */
+static size_t
+wb_tooltype_argument ( const char *entry, char *out )
+{
+	const char *value;
+	const char *key_end;
+	const char *quoted;
+	size_t key_len;
+	size_t length;
+	unsigned char ch;
+	RD_BOOL credential;
+
+	length = strlen(entry);
+
+	value = strchr(entry, '=');
+
+	if ( value )
+	{
+		key_end = value++;
+
+		while( ( key_end > entry ) && ( isspace((unsigned char)key_end[-1]) ) )
+		{
+			--key_end;
+		}
+
+		key_len = key_end - entry;
+		credential = ( ( key_len == 4 ) && ( ! Strnicmp(entry, "USER", key_len) ) ) ||
+			( ( key_len == 6 ) && ( ! Strnicmp(entry, "DOMAIN", key_len) ) ) ||
+			( ( key_len == 8 ) && ( ! Strnicmp(entry, "PASSWORD", key_len) ) );
+
+		quoted = value;
+
+		while( isspace((unsigned char)*quoted) )
+		{
+			++quoted;
+		}
+
+		/* Preserve existing icon settings that already use AmigaDOS quoting. */
+		if ( ( credential ) && ( *quoted != '"' ) )
+		{
+			length = value - entry;
+
+			if ( out )
+			{
+				memcpy(out, entry, length);
+
+				out[length] = '"';
+			}
+
+			++length;
+
+			while( ( ch = (unsigned char)*value++ ) != 0 )
+			{
+				if ( ( ch == '*' ) || ( ch == '"' ) || ( ch == '\n' ) )
+				{
+					if ( out )
+					{
+						out[length] = '*';
+					}
+
+					++length;
+				}
+
+				if ( out )
+				{
+					out[length] = ch == '\n' ? 'N' : ch;
+				}
+
+				++length;
+			}
+
+			if ( out )
+			{
+				out[length] = '"';
+				out[length + 1] = 0;
+			}
+
+			return ( length + 1 );
+		}
+	}
+
+	if ( out )
+	{
+		memcpy(out, entry, length + 1);
+	}
+
+	return ( length );
+}
+
+// --
+
 /* Client program */
 int
 main ( int argc, char * argv[] )
@@ -398,6 +498,7 @@ main ( int argc, char * argv[] )
 	char			password[64];
 	char			shell[256];
 	char			directory[256];
+	char certificate_fingerprint[65];
 	struct passwd * pw;
 	struct Locale * locale;
 
@@ -423,6 +524,13 @@ main ( int argc, char * argv[] )
 	rc				 = RETURN_OK;
 	run_count		 = 0;	 /* Session Directory support */
 	continue_connect = True; /* Session Directory support */
+
+	if ( argc == 0 )
+	{
+		wb_msg = (struct WBStartup *)argv;
+	}
+
+	rd_trace ( "Started from %s.", wb_msg ? "Workbench" : "Shell" );
 
 	atexit ( cleanup );
 
@@ -621,8 +729,6 @@ main ( int argc, char * argv[] )
 
 		cd = CurrentDir ( 0 );
 
-		wb_msg = (struct WBStartup *)argv;
-
 		for ( i = wb_msg->sm_NumArgs - 1; i >= 0; --i )
 		{
 			CurrentDir ( wb_msg->sm_ArgList[i].wa_Lock );
@@ -645,7 +751,7 @@ main ( int argc, char * argv[] )
 					if ( ( isalpha ( (unsigned char)tt[0] ) ) && ( Strnicmp ( tt, "WINDOW", 6 ) != 0 ) )
 					{
 						// Add length + space
-						length = length + strlen ( tt ) + 1;
+						length += wb_tooltype_argument(tt, NULL) + 1;
 					}
 				}
 			}
@@ -709,7 +815,7 @@ main ( int argc, char * argv[] )
 
 									if ( *args == 0 )
 									{
-										strcat ( args, tt );
+										wb_tooltype_argument(tt, args);
 
 										strcat ( args, "\n" ); // Marker!
 
@@ -840,6 +946,32 @@ main ( int argc, char * argv[] )
 	if ( a_args.a_dir != NULL )
 	{
 		STRNCPY ( directory, a_args.a_dir, sizeof ( directory ) );
+	}
+
+	if ( a_args.a_certsha256 )
+	{
+		if ( ( strspn ( a_args.a_certsha256, "0123456789abcdefABCDEF" ) != sizeof ( certificate_fingerprint ) - 1 )
+			|| ( a_args.a_certsha256[sizeof ( certificate_fingerprint ) - 1] ) )
+		{
+			error ( "Invalid CERTSHA256. Enter exactly 64 hexadecimal digits without spaces or colons.\n" );
+
+			rc = RETURN_ERROR;
+		}
+		else
+		{
+			memcpy ( certificate_fingerprint, a_args.a_certsha256, sizeof ( certificate_fingerprint ) );
+
+			g_certsha256 = certificate_fingerprint;
+		}
+	}
+
+	g_nla = ( a_args.a_nla ) || ( g_certsha256 );
+
+	if ( ( g_nla ) && ( a_args.a_rdp4 ) )
+	{
+		error("NLA requires RDP5 mode.\n");
+
+		rc = RETURN_ERROR;
 	}
 
 	if ( a_args.a_password != NULL )
@@ -1076,6 +1208,8 @@ main ( int argc, char * argv[] )
 
 	if ( ! ui_init () )
 	{
+		rd_trace ( "Could not initialize the Amiga display." );
+
 		return ( RETURN_FAIL );
 	}
 
@@ -1097,6 +1231,8 @@ main ( int argc, char * argv[] )
 		{
 			if ( ! rdp_connect ( server, flags, domain, password, shell, directory ) )
 			{
+				rd_trace ( "Connection setup failed." );
+
 				return ( RETURN_FAIL );
 			}
 		}
@@ -1114,8 +1250,6 @@ main ( int argc, char * argv[] )
 			g_encryption = False;
 		}
 
-		DEBUG ( ( "Connection successful.\n" ) );
-
 		memset ( password, 0, sizeof ( password ) );
 
 		if ( run_count == 0 )
@@ -1124,16 +1258,22 @@ main ( int argc, char * argv[] )
 
 			if ( ! ui_create_window () )
 			{
+				rd_trace ( "Could not open the session window." );
+
 				return ( RETURN_FAIL );
 			}
 
 			startup |= UI_CREATE_WINDOW;
+
+			rd_trace ( "Session window opened." );
 		}
 
 		if ( continue_connect )
 		{
 			rdp_main_loop ( &deactivated, &ext_disc_reason );
 		}
+
+		rd_trace ( "Session ended (disconnect reason 0x%08lx).", (unsigned long)ext_disc_reason );
 
 		rdp_disconnect ();
 
@@ -1184,12 +1324,34 @@ void amiga_req ( char * prefix, char * txt );
 
 // --
 
+void
+rd_trace ( const char * format, ... )
+{
+	va_list ap;
+	char txt[256];
+
+	va_start ( ap, format );
+
+	vsnprintf ( txt, sizeof ( txt ), format, ap );
+
+	va_end ( ap );
+
+	DebugPrintF ( "RDesktop: %s\n", txt );
+}
+
+// --
+
 static void
 showmsg ( char * prefix, char * format, va_list ap )
 {
 	char txt[256];
+	size_t length;
 
 	vsnprintf ( txt, sizeof ( txt ), format, ap );
+
+	length = strlen ( txt );
+
+	DebugPrintF ( "RDesktop %s: %s%s", prefix, txt, ( ( length ) && ( txt[length - 1] == '\n' ) ) ? "" : "\n" );
 
 	if ( ( ! wb_msg ) || ( ! IntuitionBase ) )
 	{
@@ -1197,13 +1359,9 @@ showmsg ( char * prefix, char * format, va_list ap )
 	}
 	else
 	{
-		int lf;
-
-		lf = strlen ( txt ) - 1;
-
-		if ( ( lf >= 0 ) && ( txt[lf] == '\n' ) )
+		if ( ( length ) && ( txt[length - 1] == '\n' ) )
 		{
-			txt[lf] = '\0';
+			txt[length - 1] = '\0';
 		}
 
 		amiga_req ( prefix, txt );
@@ -1253,6 +1411,24 @@ unimpl ( char * format, ... )
 	showmsg ( "NOT IMPLEMENTED", format, ap );
 
 	va_end ( ap );
+}
+
+// --
+
+void
+rd_perror ( const char *operation )
+{
+	int saved_errno;
+
+	saved_errno = errno;
+
+	DebugPrintF ( "RDesktop ERROR: %s: %s\n", operation, strerror ( saved_errno ) );
+
+	errno = saved_errno;
+
+	perror ( operation );
+
+	errno = saved_errno;
 }
 
 // --

@@ -436,7 +436,55 @@ licence_process_issue ( STREAM s )
 
 	g_licence_issued = True;
 
+	rd_trace ( "Server issued an RDP license." );
+
 	save_licence ( blob.p, length );
+}
+
+// --
+
+/* Process the result and its error information blob. */
+static void
+licence_process_result ( STREAM s, U16 length )
+{
+	U32 status;
+	U32 transition;
+	U16 blob_length;
+
+	/* Length includes the four-byte licensing preamble. */
+	if ( ( length < 16 ) || ( length - 4 > s->end - s->p ) )
+	{
+		rd_trace ( "Invalid RDP licensing result length." );
+
+		return;
+	}
+
+	in_uint32_le ( s, status );
+
+	in_uint32_le ( s, transition );
+
+	in_uint8s ( s, 2 ); /* error blob type */
+
+	in_uint16_le ( s, blob_length );
+
+	if ( blob_length != length - 16 )
+	{
+		rd_trace ( "Invalid RDP licensing error info length." );
+
+		return;
+	}
+
+	if ( ( status == LICENCE_STATUS_VALID_CLIENT ) && ( transition == LICENCE_ST_NO_TRANSITION ) )
+	{
+		g_licence_issued = True;
+
+		rd_trace ( "Server accepted RDP licensing." );
+	}
+	else
+	{
+		rd_trace ( "Server licensing result 0x%08lx (transition 0x%08lx).",
+			(unsigned long)status, (unsigned long)transition );
+	}
 }
 
 // --
@@ -445,16 +493,21 @@ licence_process_issue ( STREAM s )
 void
 licence_process ( STREAM s )
 {
-	U8 tag;
+	U8	tag;
+	U16 length;
 
 	if ( s->end - s->p < 4 )
 	{
+		rd_trace ( "Truncated RDP licensing preamble." );
+
 		return;
 	}
 
 	in_uint8 ( s, tag );
 
-	in_uint8s ( s, 3 ); /* version, length */
+	in_uint8s ( s, 1 ); /* version */
+
+	in_uint16_le ( s, length );
 
 	switch ( tag )
 	{
@@ -473,8 +526,12 @@ licence_process ( STREAM s )
 
 			break;
 
-		case LICENCE_TAG_REISSUE:
 		case LICENCE_TAG_RESULT:
+			licence_process_result ( s, length );
+
+			break;
+
+		case LICENCE_TAG_REISSUE:
 			break;
 
 		default:

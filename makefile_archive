@@ -1,0 +1,25 @@
+# Build the AmigaOS 4 distribution archive.
+
+.DEFAULT_GOAL := archive
+
+LHA ?= lha
+
+include makefile
+
+.PHONY: archive clean-archive
+archive: bin/RDesktop data/RDesktop-Drawer.info data/RDesktop-Program.info docs/Windows11-Setup.txt
+	@set -e; \
+		stage=$$(mktemp -d obj/package.XXXXXX); \
+		trap 'rm -rf "$$stage"' EXIT; \
+		mkdir "$$stage/RDesktop"; \
+		cp bin/RDesktop ChangeLog docs/Windows11-Setup.txt "$$stage/RDesktop/"; \
+		cp LICENSE "$$stage/RDesktop/"; \
+		cp data/RDesktop-Drawer.info "$$stage/RDesktop.info"; \
+		cp data/RDesktop-Program.info "$$stage/RDesktop/RDesktop.info"; \
+		(cd "$$stage" && $(LHA) -co5 RDesktop.lha RDesktop RDesktop.info); \
+		mv "$$stage/RDesktop.lha" RDesktop.lha
+
+clean: clean-archive
+
+clean-archive:
+	$(RM) RDesktop.lha

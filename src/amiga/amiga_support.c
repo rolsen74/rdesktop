@@ -75,7 +75,7 @@ void
 amiga_req ( char * prefix, char * txt )
 {
 	struct EasyStruct es
-		= { sizeof ( struct EasyStruct ), 0, ( STRPTR ) "RDesktop", ( STRPTR ) "%s: %s", "OK|No more requesters", NULL, NULL };
+		= { sizeof ( struct EasyStruct ), 0, ( STRPTR ) "RDesktop", ( STRPTR ) "%s: %s", "OK|Cancel", NULL, NULL };
 	ULONG args[] = { (ULONG)prefix, (ULONG)txt };
 
 	static int requesters_disabled = FALSE;

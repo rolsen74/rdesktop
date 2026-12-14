@@ -84,7 +84,7 @@ extern "C"
 	STREAM	iso_init ( int length );
 	void	iso_send ( STREAM s );
 	STREAM	iso_recv ( U8 * rdpver );
-	RD_BOOL iso_connect ( char * server, char * username );
+	RD_BOOL iso_connect ( char * server, char * username, const char *domain, const char *password );
 	RD_BOOL iso_reconnect ( char * server );
 	void	iso_disconnect ( void );
 	void	iso_reset_state ( void );
@@ -95,7 +95,7 @@ extern "C"
 	void	mcs_send_to_channel ( STREAM s, U16 channel );
 	void	mcs_send ( STREAM s );
 	STREAM	mcs_recv ( U16 * channel, U8 * rdpver );
-	RD_BOOL mcs_connect ( char * server, STREAM mcs_data, char * username );
+	RD_BOOL mcs_connect ( STREAM mcs_data );
 	RD_BOOL mcs_reconnect ( char * server, STREAM mcs_data );
 	void	mcs_disconnect ( void );
 	void	mcs_reset_state ( void );
@@ -122,6 +122,8 @@ extern "C"
 	void	error ( char * format, ... );
 	void	warning ( char * format, ... );
 	void	unimpl ( char * format, ... );
+	void	rd_trace ( const char * format, ... );
+	void	rd_perror ( const char *operation );
 	void	hexdump ( U8 * p, U32 len );
 	char *	next_arg ( char * src, char needle );
 	void	toupper_str ( char * p );
@@ -189,7 +191,7 @@ extern "C"
 	void	sec_send ( STREAM s, U32 flags );
 	RD_BOOL sec_process_mcs_data ( STREAM s );
 	STREAM	sec_recv ( U8 * rdpver );
-	RD_BOOL sec_connect ( char * server, char * username );
+	RD_BOOL sec_connect ( char * server, char * username, const char *domain, const char *password );
 	RD_BOOL sec_reconnect ( char * server );
 	void	sec_disconnect ( void );
 	void	sec_reset_state ( void );

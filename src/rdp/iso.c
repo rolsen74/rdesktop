@@ -30,6 +30,11 @@
 */
 
 #include "rdesktop.h"
+#include "ssl.h"
+
+RD_BOOL g_nla;
+const char *g_certsha256;
+U32 g_rdp_security;
 
 // --
 
@@ -70,7 +75,7 @@ iso_send_connection_request ( char * username )
 	STREAM s;
 	int	   length;
 
-	length = 30 + strlen ( username );
+	length = 30 + strlen ( username ) + (g_nla ? 8 : 0);
 
 	s = tcp_init ( length );
 
@@ -97,6 +102,14 @@ iso_send_connection_request ( char * username )
 	out_uint8 ( s, 0x0d ); /* Unknown */
 
 	out_uint8 ( s, 0x0a ); /* Unknown */
+
+	if ( g_nla )
+	{
+		out_uint8(s, 1); /* RDP_NEG_REQ */
+		out_uint8(s, 0);
+		out_uint16_le(s, 8);
+		out_uint32_le(s, RDP_PROTOCOL_TLS | RDP_PROTOCOL_HYBRID | RDP_PROTOCOL_HYBRID_EX);
+	}
 
 	s_mark_end ( s );
 
@@ -267,29 +280,83 @@ iso_recv ( U8 * rdpver )
 
 /* Establish a connection up to the ISO layer */
 RD_BOOL
-iso_connect ( char * server, char * username )
+iso_connect ( char * server, char * username, const char *domain, const char *password )
 {
+	SSL *tls;
+	STREAM reply;
+	U32 status;
+	U16 length;
 	U8 code;
+	U8 type;
+	U8 result[4];
 
 	code = 0;
+	g_rdp_security = 0;
 
 	if ( ! tcp_connect ( server ) )
 	{
 		return ( False );
 	}
 
+	rd_trace ( "Negotiating the RDP connection." );
+
 	iso_send_connection_request ( username );
 
-	if ( iso_recv_msg ( &code, NULL ) == NULL )
+	reply = iso_recv_msg ( &code, NULL );
+
+	if ( ( ! reply ) || ( code != ISO_PDU_CC ) )
 	{
+		error ( "The server did not confirm the RDP connection%s.\n",
+			g_nla ? " before TLS certificate verification" : "" );
+
 		goto error;
 	}
 
-	if ( code != ISO_PDU_CC )
+	if ( g_nla )
 	{
-		error ( "expected CC, got 0x%x\n", code );
+		if ( reply->end - reply->p != 8 )
+		{
+			error("The server did not negotiate NLA.\n");
 
-		goto error;
+			goto error;
+		}
+
+		in_uint8(reply, type);
+		in_uint8s(reply, 1);
+		in_uint16_le(reply, length);
+		in_uint32_le(reply, status);
+
+		if ( ( type != 2 ) || ( length != 8 ) ||
+		     ( ( status != RDP_PROTOCOL_HYBRID ) && ( status != RDP_PROTOCOL_HYBRID_EX ) ) )
+		{
+			error("The server did not select CredSSP (RDP negotiation code 0x%08lx).\n", (unsigned long)status);
+
+			goto error;
+		}
+
+		rd_trace ( "Establishing TLS and checking the server certificate." );
+
+		tls = tcp_start_tls ( server, g_certsha256 );
+
+		if ( ( ! tls ) || ( ! credssp_connect(tls, server, username, domain, password) ) )
+		{
+			goto error;
+		}
+
+		if ( status == RDP_PROTOCOL_HYBRID_EX )
+		{
+			if ( ( ! tcp_tls_read(result, sizeof(result)) ) ||
+			     ( result[0] | result[1] | result[2] | result[3] ) )
+			{
+				error("Windows denied RDP session authorization.\n");
+
+				goto error;
+			}
+		}
+
+		g_rdp_security = status;
+
+		rd_trace ( "NLA authentication complete." );
 	}
 
 	return ( True );

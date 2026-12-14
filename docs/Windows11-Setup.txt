@@ -1,0 +1,107 @@
+Connect RDesktop to Windows 11
+==============================
+
+Get the Windows connection details
+----------------------------------
+
+1. On the Windows PC, enable Settings > System > Remote Desktop. Use Remote
+   Desktop users to allow the account if needed. [1]
+2. Open PowerShell as the Windows user you will connect with and run these
+   commands.
+
+   whoami
+   ipconfig
+
+   If whoami prints workpc\remoteuser, use DOMAIN=WORKPC and
+   USER=remoteuser. From ipconfig, use the IPv4 address under the active
+   Ethernet or Wi-Fi adapter for SERVER.
+
+Set a password if you only sign in with a PIN
+---------------------------------------------
+
+RDesktop uses your Windows account password for Network Level Authentication
+(NLA). You can keep using Windows Hello to unlock the PC locally. [2]
+
+- Local account with no password. Open Settings > Accounts > Sign-in options
+  > Password > Add. You can also run net user "remoteuser" '*' in an
+  administrator PowerShell window, using your local username. Windows
+  prompts for the new password without displaying it. [3]
+- Local account with a forgotten password. Use the Windows password reset
+  option and follow the prompts for your account. [4]
+- Passwordless Microsoft account. In your Microsoft account, open Security >
+  Additional security options > Passwordless account and choose Turn off.
+  Follow the prompts to add an account password. If your Microsoft account
+  already has a password, use the existing one. [5]
+
+Get the RDP certificate fingerprint
+-----------------------------------
+
+On the Windows PC, open PowerShell as Administrator. The script uses the
+listener's certificate thumbprint to locate the certificate, then computes
+the SHA-256 fingerprint RDesktop uses. [6]
+
+$listener = Get-CimInstance -Namespace root/cimv2/TerminalServices `
+    -ClassName Win32_TSGeneralSetting -Filter "TerminalName='RDP-tcp'" -ErrorAction Stop
+
+if (!$listener.SSLCertificateSHA1Hash) {
+    throw 'Windows did not report a certificate for the RDP listener.'
+}
+
+$cert = Get-ChildItem 'Cert:\LocalMachine\Remote Desktop', 'Cert:\LocalMachine\My' `
+    -ErrorAction SilentlyContinue |
+    Where-Object { $_.Thumbprint -eq $listener.SSLCertificateSHA1Hash } |
+    Select-Object -First 1
+
+if (!$cert) {
+    throw 'The RDP listener certificate was not found in the local certificate stores.'
+}
+
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $fingerprint = [BitConverter]::ToString($sha256.ComputeHash($cert.RawData)).Replace('-', '')
+    "CERTSHA256=$fingerprint"
+} finally {
+    $sha256.Dispose()
+}
+
+Copy the printed CERTSHA256= line into the RDesktop icon's Tool Types. It
+contains 64 hexadecimal digits. If RDesktop later reports a mismatch, rerun
+the script on the Windows PC and compare its output with the Server
+fingerprint in the RDesktop error before updating the icon.
+
+Connect from AmigaOS
+--------------------
+
+Select the RDesktop icon in Workbench and open Information. Add the Tool
+Types below using your account, IP address, and certificate fingerprint.
+
+SERVER=192.168.1.50
+USER=remoteuser
+DOMAIN=WORKPC
+NLA
+CERTSHA256=<64 hexadecimal digits>
+PASSWORD=<Windows account password>
+
+The icon stores PASSWORD as plain text. To enter it at a prompt, start
+RDesktop from the Amiga Shell with PASSWORD=-
+
+Microsoft references
+--------------------
+
+[1] Microsoft's Remote Desktop setup guide
+https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access
+
+[2] Microsoft's Windows sign-in options
+https://support.microsoft.com/en-us/accounts-billing/security/sign-in-options-in-windows
+
+[3] Microsoft's net user reference
+https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/net-user
+
+[4] Microsoft's local account password reset guide
+https://support.microsoft.com/en-us/windows/security/change-or-reset-your-local-account-password-in-windows
+
+[5] Microsoft's passwordless account guide
+https://support.microsoft.com/en-us/accounts-billing/security/how-to-go-passwordless-with-your-microsoft-account
+
+[6] Microsoft's RDP listener certificate reference
+https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/remote-desktop-listener-certificate-configurations

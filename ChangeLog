@@ -1,4 +1,29 @@
-2007-03-13  Jörg Strohmayer <nospam@gmx.de>
+2026-12-14  Rene W. Olsen
+
+	* Ported the rdesktop 1.6.0 core to PowerPC AmigaOS 4 with newlib
+	  and AmiSSL v6 or newer. The distribution uses GPLv3 and retains
+	  the original source license notices.
+
+	* Added Network Level Authentication for Windows 11 using
+	  CredSSP with NTLMv2 over TLS. The Shell and Workbench accept
+	  NLA and the CERTSHA256 server certificate fingerprint.
+
+	* Fixed Windows RDP licensing completion and desktop activation.
+	  Confirm Active now sends the negotiated desktop dimensions.
+
+	* Added Amiga debug output for startup, authentication, session
+	  activation, and disconnects. Certificate mismatch errors show
+	  both fingerprints and TCP read errors include the socket code.
+
+	* Switched to GNU Make with optional AHI audio. The archive builds
+	  separately with makefile_archive and contains the RDesktop
+	  drawer and program icons.
+
+	* Added Windows11-Setup.txt with PowerShell commands for finding
+	  the Windows connection details and certificate fingerprint,
+	  plus password and Workbench setup instructions.
+
+2007-03-13  Joerg Strohmayer <nospam@gmx.de>
 
 	* Added $STACK: with minumum stack size of 512 KB.
 
@@ -21,7 +46,7 @@
 	* MorphOS: Don't allocate temporary pens when rendering to
 	truecolor screens anymore (like OS4).
 
-2006-04-14  Jörg Strohmayer <nospam@gmx.de>
+2006-04-14  Joerg Strohmayer <nospam@gmx.de>
 
 	* Made the persistent cache work on AmigaOS and added
           PERSISTENTCACHE argument/tooltype.
@@ -30,7 +55,7 @@
 	  the traffic sent to the server a lot, but unlike NOMOUSE it
 	  still sends some mouse movements.
 
-2006-04-12  Jörg Strohmayer <nospam@gmx.de>
+2006-04-12  Joerg Strohmayer <nospam@gmx.de>
 
 	* Added a workaround for the def_drawer as iconify icon problem
 	  when started from a RDesktopGUI which was started from
@@ -40,11 +65,11 @@
 	  pointer is in-/outside of the connection bar window instead
 	  of the complete top of the screen.
 
-2006-04-11  Jörg Strohmayer <nospam@gmx.de>
+2006-04-11  Joerg Strohmayer <nospam@gmx.de>
 
 	* Added sticky gadget and screen dragging to the connection bar.
 
-2006-04-10  Jörg Strohmayer <nospam@gmx.de>
+2006-04-10  Joerg Strohmayer <nospam@gmx.de>
 
 	* Iconify now works even if there is no icon.
 
@@ -54,7 +79,7 @@
 
 	* Updated to rdesktop 1.4.1 baseline sources.
 
-2006-04-09  Jörg Strohmayer <nospam@gmx.de>
+2006-04-09  Joerg Strohmayer <nospam@gmx.de>
 
 	* Small AmigaOS4 bugfixes, no longer opens interfaces which can
 	  be opened by libauto.a, added some optimizations for high- and
@@ -67,9 +92,9 @@
 	* Close the screen before exiting, if a window can't be created on
 	it (in fullscreen mode).
 
-	* Made Jörgs no-more-requesters code active for all targets.
+	* Made Joergs no-more-requesters code active for all targets.
 
-2006-04-08  Jörg Strohmayer <nospam@gmx.de>
+2006-04-08  Joerg Strohmayer <nospam@gmx.de>
 	* Added "connection bar" in fullscreem mode (AmigaOS4 and high-/
 	  truecolor-screens only).
 
@@ -81,7 +106,7 @@
 	* Added checks in wave_out_close() to prevent closing
 	  ahi.device, it's IORequest and MsgPort twice.
 
-2006-03-07  Jörg Strohmayer <nospam@gmx.de>
+2006-03-07  Joerg Strohmayer <nospam@gmx.de>
         * Changed AmigaOS4 SSL code from AmiSSL v1 to v3.
 
         * Added MouseWheel support.
@@ -104,7 +129,7 @@
 	time. This makes the keymap code work even when the m68k binary is
 	run under OS4.
 
-	* Added OS4 TCP and keymap patch from Jörg.
+	* Added OS4 TCP and keymap patch from Joerg.
 
 	* Released version 1.3.1cvs (29.01.2005).
 
@@ -117,7 +142,7 @@
 	* Ctrl-Pause now sends Break. Unfortunately, this key combination
 	does not generate a keycode in MorphOS. In OS4 perhaps?
 
-	* Added NumLock support in OS4, thanks to info from Jörg
+	* Added NumLock support in OS4, thanks to info from Joerg
 	Strohmayer.
 
 2005-01-26  Martin Blom  <martin@blom.org>
@@ -133,7 +158,7 @@
 	* Enabled PrtScr in MorphOS and (untested) OS4.
 
 	* When checking for RAmiga-Q, use MapRawKey() instead of raw key
-	code. [Stéphane Guillard]
+	code. [Stï¿½phane Guillard]
 
 	* Added the KEYMAP command line switch and tool type.
 
@@ -142,7 +167,7 @@
 	layouts, you may want to verify that the correct Windows layout is
 	used in amiga_rdesktop.c, since I had to guess a lot:
 	1251Q_US_RUS, 1251_GB1_RUS, 1251_GB_RUS, a, be, br, br2,
-	br3-ABNT2, cat, cdn, cdn2, e, gr, oe, Russian, si, türkçe.
+	br3-ABNT2, cat, cdn, cdn2, e, gr, oe, Russian, si, tï¿½rkï¿½e.
 
 2005-01-17  Martin Blom  <martin@blom.org>
 
@@ -163,17 +188,17 @@
 
 	* Released version 1.3.1cvs (13.01.2005).
 
-	* More OS4 patches from Jörg, including a fix for a potential
+	* More OS4 patches from Joerg, including a fix for a potential
 	memory trash when using exess tooltypes.
 
 2005-01-12  Martin Blom  <martin@blom.org>
 
 	* Released version 1.3.1cvs (12.01.2005).
 
-	* Merged Jörgs patches (OS4 port, excess are tooltypes ignored,
+	* Merged Joergs patches (OS4 port, excess are tooltypes ignored,
 	gcc 3.x fixes). Thanks!
 
-2005-01-12  Jörg Strohmayer <j_s@gmx.de>
+2005-01-12  Joerg Strohmayer <j_s@gmx.de>
 
         * Ported to AmigaOS4.
 
@@ -273,7 +298,7 @@
 	region, ClipBlit() into a temporary bitmap, reinstall the clip
 	region and then BltBitMapRastPort() back. Sigh.
 
-	* Added a couple of really nice PNG icons by André Siegel.
+	* Added a couple of really nice PNG icons by Andrï¿½ Siegel.
 
 	* Keep a temporary blit buffer allocated until program exit, so we
 	don't have to allocate/free memory all the time.

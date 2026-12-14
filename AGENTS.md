@@ -75,7 +75,7 @@ Use GNU Make from the repository root. The default compiler is `ppc-amigaos-gcc`
 
 ```sh
 make
-make lha
+make -f makefile_archive
 lha t RDesktop.lha
 ```
 

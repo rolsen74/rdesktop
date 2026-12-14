@@ -708,6 +708,8 @@ ui_select ( int rdp_socket )
 		{
 			if ( amiga_clip_shutdown () )
 			{
+				rd_trace ( "Local session close requested." );
+
 				break;
 			}
 		}
@@ -2239,7 +2241,7 @@ rd_pstcache_mkdir ( void )
 {
 	if ( ( mkdir ( "PROGDIR:cache", S_IRWXU ) == -1 ) && ( errno != EEXIST ) )
 	{
-		perror ( "PROGDIR:cache" );
+		rd_perror ( "PROGDIR:cache" );
 
 		return ( False );
 	}
@@ -2282,7 +2284,7 @@ rd_open_file ( char * filename )
 
 					DeleteFile ( fn );
 
-					perror ( fn );
+					rd_perror ( fn );
 
 					return ( -1 );
 				}
@@ -2313,7 +2315,7 @@ rd_open_file ( char * filename )
 
 					DeleteFile ( fn );
 
-					perror ( fn );
+					rd_perror ( fn );
 
 					return ( -1 );
 				}
@@ -2322,7 +2324,7 @@ rd_open_file ( char * filename )
 
 		if ( fd == 0 )
 		{
-			perror ( fn );
+			rd_perror ( fn );
 
 			return ( -1 );
 		}
@@ -2343,7 +2345,7 @@ rd_open_file ( char * filename )
 
 		if ( fd == -1 )
 		{
-			perror ( fn );
+			rd_perror ( fn );
 		}
 
 		return ( fd );

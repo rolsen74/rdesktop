@@ -40,6 +40,7 @@ extern int			g_keyboard_type;
 extern int			g_keyboard_subtype;
 extern int			g_keyboard_functionkeys;
 extern RD_BOOL		g_encryption;
+extern U32 g_rdp_security;
 extern RD_BOOL		g_licence_issued;
 extern RD_BOOL		g_use_rdp5;
 extern RD_BOOL		g_console_session;
@@ -476,7 +477,7 @@ sec_out_mcs_data ( STREAM s )
 
 	hostlen = 2 * strlen ( g_hostname );
 
-	length = 158 + 76 + 12 + 4;
+	length = 158 + 76 + 12 + 4 + (g_rdp_security ? 4 : 0);
 
 	if ( g_num_channels > 0 )
 	{
@@ -516,7 +517,7 @@ sec_out_mcs_data ( STREAM s )
 	/* Client information */
 	out_uint16_le ( s, SEC_TAG_CLI_INFO );
 
-	out_uint16_le ( s, 212 ); /* length */
+	out_uint16_le ( s, 212 + (g_rdp_security ? 4 : 0) ); /* length */
 
 	out_uint16_le ( s, g_use_rdp5 ? 4 : 1 ); /* RDP version. 1 == RDP4, 4 == RDP5. */
 
@@ -563,7 +564,12 @@ sec_out_mcs_data ( STREAM s )
 
 	out_uint32_le ( s, 1 );
 
-	out_uint8s ( s, 64 ); /* End of client info */
+	out_uint8s ( s, 64 ); /* End of legacy client info */
+
+	if ( g_rdp_security )
+	{
+		out_uint32_le(s, g_rdp_security);
+	}
 
 	out_uint16_le ( s, SEC_TAG_CLI_4 );
 
@@ -1151,6 +1157,11 @@ sec_recv ( U8 * rdpver )
 			{
 				if ( *rdpver & 0x80 )
 				{
+					if ( ( g_rdp_security ) || ( s->end - s->p < 8 ) )
+					{
+						return ( NULL );
+					}
+
 					in_uint8s ( s, 8 ); /* signature */
 
 					sec_decrypt ( s->p, s->end - s->p );
@@ -1162,10 +1173,22 @@ sec_recv ( U8 * rdpver )
 
 		if ( ( g_encryption ) || ( ! g_licence_issued ) )
 		{
+			if ( s->end - s->p < 4 )
+			{
+				rd_trace ( "Truncated RDP security header." );
+
+				return ( NULL );
+			}
+
 			in_uint32_le ( s, sec_flags );
 
 			if ( sec_flags & SEC_ENCRYPT )
 			{
+				if ( ( g_rdp_security ) || ( s->end - s->p < 8 ) )
+				{
+					return ( NULL );
+				}
+
 				in_uint8s ( s, 8 ); /* signature */
 
 				sec_decrypt ( s->p, s->end - s->p );
@@ -1233,9 +1256,20 @@ sec_recv ( U8 * rdpver )
 
 /* Establish a secure connection */
 RD_BOOL
-sec_connect ( char * server, char * username )
+sec_connect ( char * server, char * username, const char *domain, const char *password )
 {
 	struct stream mcs_data;
+
+	if ( ! iso_connect(server, username, domain, password) )
+	{
+		return ( False );
+	}
+
+	if ( g_rdp_security )
+	{
+		g_encryption = False;
+		g_licence_issued = False;
+	}
 
 	/* We exchange some RDP data during the MCS-Connect */
 	mcs_data.size = 512;
@@ -1244,7 +1278,7 @@ sec_connect ( char * server, char * username )
 
 	sec_out_mcs_data ( &mcs_data );
 
-	if ( ! mcs_connect ( server, &mcs_data, username ) )
+	if ( ! mcs_connect ( &mcs_data ) )
 	{
 		xfree ( mcs_data.data );
 
@@ -1269,6 +1303,13 @@ RD_BOOL
 sec_reconnect ( char * server )
 {
 	struct stream mcs_data;
+
+	if ( g_rdp_security )
+	{
+		error("Server redirection requires a new NLA connection to the redirected host.\n");
+
+		return ( False );
+	}
 
 	/* We exchange some RDP data during the MCS-Connect */
 	mcs_data.size = 512;

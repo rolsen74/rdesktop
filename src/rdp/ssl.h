@@ -70,4 +70,10 @@ void	   ssl_rkey_free ( SSL_RKEY * rkey );
 int		   ssl_rkey_get_exp_mod ( SSL_RKEY * rkey, U8 * exponent, U32 max_exp_len, U8 * modulus, U32 max_mod_len );
 RD_BOOL	   ssl_sig_ok ( U8 * exponent, U32 exp_len, U8 * modulus, U32 mod_len, U8 * signature, U32 sig_len );
 
+
+SSL *tcp_start_tls( char *server, const char *fingerprint );
+RD_BOOL tcp_tls_read( U8 *data, size_t length );
+RD_BOOL tcp_tls_write( const U8 *data, size_t length );
+RD_BOOL credssp_connect( SSL *tls, const char *server, const char *user, const char *domain, const char *password );
+
 #endif

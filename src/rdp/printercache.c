@@ -60,7 +60,7 @@ printercache_mkdir ( char * base, char * printer )
 
 	if ( ( mkdir ( path, 0700 ) == -1 ) && ( errno != EEXIST ) )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		xfree ( path );
 
@@ -71,7 +71,7 @@ printercache_mkdir ( char * base, char * printer )
 
 	if ( ( mkdir ( path, 0700 ) == -1 ) && ( errno != EEXIST ) )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		xfree ( path );
 
@@ -84,7 +84,7 @@ printercache_mkdir ( char * base, char * printer )
 
 	if ( ( mkdir ( path, 0700 ) == -1 ) && ( errno != EEXIST ) )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		xfree ( path );
 
@@ -287,7 +287,7 @@ printercache_save_blob ( char * printer_name, U8 * data, U32 length )
 
 	if ( fd == -1 )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		xfree ( path );
 
@@ -298,7 +298,7 @@ printercache_save_blob ( char * printer_name, U8 * data, U32 length )
 
 	if ( ( written < 0 ) || ( (U32)written != length ) )
 	{
-		perror ( path );
+		rd_perror ( path );
 
 		unlink ( path );
 	}
