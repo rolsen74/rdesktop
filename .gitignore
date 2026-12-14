@@ -53,3 +53,8 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Local build output
+/bin/
+/obj/
+/RDesktop.lha
